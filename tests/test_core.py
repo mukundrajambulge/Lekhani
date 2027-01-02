@@ -296,7 +296,7 @@ class PillDesignTests(unittest.TestCase):
         self.enterContext(patch("boltype.app.win.transparency_enabled", return_value=True))
         self.enterContext(patch("boltype.app.win.never_take_focus"))
         self.controller = SimpleNamespace(phase="idle", note="", language_note="", live_text="", meeting=None,
-                                          levels=[0.] * 14, changed=Mock(), meeting_changed=Mock(),
+                                          levels=[0.] * 14, changed=Mock(), meeting_changed=Mock(), meeting_now=Mock(),
                                           store={"show_pill": True, "pill_at": None, "key": "Right Ctrl"})
         self.pill = _app.Pill(self.controller, None)
         self.addCleanup(self.pill.close)

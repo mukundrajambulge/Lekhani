@@ -21,6 +21,9 @@ Hold **Right Ctrl**, speak English, Hindi, Marathi or a mix, let go: it is typed
 - Notes can go to your own Telegram chat (through your bot on the server, `server/send.py`) or as a copy into a folder, for example one that Google Drive syncs.
 - Or into the folder "Lekhani notes" in your own Google Drive (existing "BolType notes" folders are reused) (`boltype/drive.py`): install Google's Drive app, sign in there, and press Connect Google Drive on the Meetings page. Without that app you can connect with your own Google key instead.
 - **Start note taker on the pill:** move the mouse onto the floating pill and press it; during a meeting the same button shows the time and stops the notes. Dictation and commands keep working with their keys meanwhile; commands are left out of the notes. Silence doesn't stop the notes; after 5 hours they stop by themselves. The microphone beside it starts a dictation.
+- **Live words in meetings:** the line "Now" shows what is being said, every two seconds or so; the accurate text takes its place up to half a minute later. They also appear above the pill's buttons.
+- **The sound of a meeting** is saved on this PC only (`meetings/sound` in Lekhani's data folder, about 58 MB an hour). Press a time in the transcript to hear it from there. Meetings > Options switches it off; deleting a meeting deletes its sound.
+- A click on "Your notes are ready" opens them.
 - **One conversation, one filter:** the transcript shows everybody in order, during and after the meeting; the row above it shows one person only.
 - **Speakers:** notes tell the voices apart (You, Speaker 1, Speaker 2); choose a name above the transcript, then Rename. Voice prints are never saved.
 - **Quiet speech:** a small voice model decides whether somebody speaks when it is about as soft as the room.

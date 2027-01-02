@@ -44,7 +44,7 @@ FOLDER = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "BolTy
 MODES = {"auto": "Auto (Hindi, Marathi, English and mixed)", "hi": "Hindi + English", "mr": "Marathi + English", "en": "English (still notices Marathi and Hindi)"}
 DEFAULTS = {"mode": "auto", "key": "Right Ctrl", "command_key": "Right Alt", "wake": False, "roman": False, "marks": True, "show_pill": True, "sounds": False, "idle_minutes": 5,
             "keep_history": True, "dictionary": [], "corrections": [], "welcomed": False, "theme": DEFAULT_THEME, "startup_set": False, "pill_at": None, "clean": True, "fit": True, "leave_out": [],
-            "styles": {}, "shortcuts": {}, "telegram": False, "drive": False, "drive_all": True, "drive_docs": {}, "drive_waiting": [], "copy_to": "", "apps": {}, "mic": "", "grammar": True, "guess_names": True, "snippets": [], "my_name": "", "learn": True, "learned": [], "noticed": [], "ignored": [], "meeting_pc": True, "quick": False, "learn_voice": False, "auto_meeting": "start", "only_here": False, "say_enter": True, "live": True, "summary_language": "English", "notes_kind": "meeting", "paragraphs": True, "guided": False, "quiet": True, "screen_names": True, "code": True,
+            "styles": {}, "shortcuts": {}, "telegram": False, "drive": False, "drive_all": True, "drive_docs": {}, "drive_waiting": [], "copy_to": "", "apps": {}, "mic": "", "grammar": True, "guess_names": True, "snippets": [], "my_name": "", "learn": True, "learned": [], "noticed": [], "ignored": [], "meeting_pc": True, "meeting_sound": True, "quick": False, "learn_voice": False, "auto_meeting": "start", "only_here": False, "say_enter": True, "live": True, "summary_language": "English", "notes_kind": "meeting", "paragraphs": True, "guided": False, "quiet": True, "screen_names": True, "code": True,
             "rewrites": [["Polish", "Improve the wording: clear, correct and natural. Keep the meaning and the language."], ["Shorter", "Make this shorter. Keep every fact."],
                          ["To English", "Translate to natural English."], ["AI prompt", "Turn this into a clear prompt for an AI assistant: the goal, the details, and what the result should look like."]]}
 COMMAND_QUIET, COMMAND_LONGEST = 1.1, 15  # seconds: a voice command ends this long after its last word, and never runs longer
@@ -284,6 +284,7 @@ class Controller(QObject):
     meeting_started = Signal(object, object)
     copied = Signal(object)  # the window the text was copied from, or None
     meeting_changed, answered = Signal(), Signal(object, str)
+    meeting_now, opening = Signal(str), Signal(str)  # the words being said in a meeting; a meeting to open in the window
     meetings_answered, meeting_rewritten = Signal(str, str, list), Signal(object, object, object)
     fixed, lesson, said, drive_changed = Signal(str, str, bool), Signal(), Signal(str), Signal(str)
     unplaced, placed, told, named = Signal(str), Signal(), Signal(str), Signal(object, int, int)
@@ -511,7 +512,10 @@ class Controller(QObject):
         self.phase, self.note = phase, note
         self.changed.emit()
 
+    note_opens = ""  # a click on the note opens this meeting
+
     def show(self, note, seconds=4):
+        self.note_opens = ""
         if not self.session:
             self.set("note", note)
             self.note_timer.start(int(seconds * 1000))
@@ -1483,6 +1487,8 @@ class Controller(QObject):
     def start_meeting(self, ready):
         if not self.meeting_starting and not (self.meeting and self.meeting.state == "listening"):
             self.meeting_starting = True
+            if self.ear and self.store["live"]:
+                self.ear.wake()
             self.opener.submit(self._start_meeting, ready)
 
     def _start_meeting(self, ready):
@@ -1496,7 +1502,7 @@ class Controller(QObject):
         self._drop_ahead()
         try:
             m = meeting.Meeting(self.meetings_folder, self.engine, self.store, microphone, self.store["meeting_pc"], self._dictating, self.meeting_changed.emit,
-                                close_mic=self.inputs.close)
+                                close_mic=self.inputs.close, keep_sound=self.store["meeting_sound"], ear=self.ear if self.store["live"] else None, told=self.meeting_now.emit)
             m.give_way, m.commands = self._notes_wait, []
             m.me = self.my_voice.centre if self.store["learn_voice"] else None
         except Exception as e:
@@ -1559,7 +1565,7 @@ class Controller(QObject):
         """Ctrl+Alt+N, in any app."""
         if self.meeting and self.meeting.state == "listening":
             self.stop_meeting()
-            self.show("Notes stopped. Writing the summary…", 6)
+            self.show("Notes stopped. Writing " + ("the summary…" if self.engine.editor else "down the last words…"), 6)
         else:
             self.start_meeting(lambda _: self.show("Taking notes" + (f". {self.hot('meeting')} stops" if self.hot("meeting") else ""), 5))
 
@@ -1568,11 +1574,14 @@ class Controller(QObject):
         if not m or m.state != "done" or m is self.finished_meeting:
             return
         self.finished_meeting = m
+        if m.failed:
+            log(m.failed)
         if not m.data["lines"]:
             self.delete_meeting(m.data)
             self.meeting_changed.emit()
             return self.show("Nobody spoke, so there are no notes")
-        self.show("Your notes are ready", 6)
+        self.show("Your notes are ready. Click here to read them", 12)
+        self.note_opens = m.data["id"]
         if self.store["copy_to"]:
             try:
                 name = "".join(x for x in m.data["title"] if x.isalnum() or x in " -_\u0900-\u097F" or "\u0900" <= x <= "\u097f").strip()
@@ -2342,7 +2351,10 @@ class Pill(QWidget):
             self.c.store["pill_at"] = [mid.x(), mid.y()]
             self.refresh()
         elif self.c.phase == "note":
+            opens, self.c.note_opens = self.c.note_opens, ""
             self.c.set("idle")
+            if opens:
+                self.c.opening.emit(opens)
         elif self.c.phase == "free" and self.hits_cancel(e.position()):
             self.c.keys.reset(); self.c.handle("discard")
         elif self.c.phase in ("idle", "free"):
@@ -2361,7 +2373,7 @@ class NoteButton(QWidget):
 
     def __init__(self, pill):
         super().__init__(None, Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.NoDropShadowWindowHint)
-        self.pill, self.c, self.hover, self.over, self.pressed = pill, pill.c, False, "", ""
+        self.pill, self.c, self.hover, self.over, self.pressed, self.row = pill, pill.c, False, "", "", 200
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setCursor(Qt.PointingHandCursor)
@@ -2370,6 +2382,8 @@ class NoteButton(QWidget):
         self.gone = QTimer(self, interval=450, singleShot=True, timeout=self._leave)
         self.clock = QTimer(self, interval=1000, timeout=self.refresh)
         self.c.meeting_changed.connect(self.refresh)
+        self.c.meeting_now.connect(self._heard)
+        self.words, self.under = "", False
         self.c.changed.connect(self._busy)
         win.never_take_focus(int(self.winId()))
 
@@ -2378,8 +2392,12 @@ class NoteButton(QWidget):
             return f"Stop notes  {meeting.clock(int(time.time() - self.c.meeting.began))}"
         return "Starting…" if self.c.meeting_starting else "Start note taker"
 
+    def _heard(self, text):
+        self.words = text
+        self.refresh()
+
     def boxes(self):
-        whole = QRectF(self.rect()).adjusted(4.5, 4.5, -4.5, -4.5)
+        whole = QRectF(0, 0 if self.under else self.height() - 40, self.row, 40).translated((self.width() - self.row) / 2, 0).adjusted(4.5, 4.5, -4.5, -4.5)
         speak = QRectF(whole.left(), whole.top(), whole.height(), whole.height())
         return {"speak": speak, "notes": whole.adjusted(speak.width() + 7, 0, 0, 0)}
 
@@ -2409,12 +2427,16 @@ class NoteButton(QWidget):
             return
         text = self.label()
         self.setAccessibleName(text)
-        width, height = QFontMetrics(self.font_).horizontalAdvance(text) + 92, 40
+        self.row = width = QFontMetrics(self.font_).horizontalAdvance(text) + 92
+        height = 40
+        if self.words and self.c.taking_notes():
+            width, height = max(width, 380), 40 + 54
         pill = self.pill.geometry()
         area = (self.pill.screen() or QGuiApplication.primaryScreen()).availableGeometry()
         x = max(area.left(), min(area.right() + 1 - width, pill.center().x() - width // 2))
         y = pill.top() - height + 4
-        if y < area.top():
+        self.under = y < area.top()
+        if self.under:
             y = pill.bottom() - 3
         self.setGeometry(x, y, width, height)
         self.update()
@@ -2423,6 +2445,11 @@ class NoteButton(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.fillRect(self.rect(), tone("pill_hit"))  # no gap on the way from the pill to the button
+        if self.height() > 40:
+            box = QRectF(4.5, 40.5 if self.under else 2.5, self.width() - 9, 50)
+            p.setPen(QPen(tone("line"), 1)); p.setBrush(tone("field")); p.drawRoundedRect(box, 12, 12)
+            p.setPen(tone("ink")); p.setFont(self.font_)
+            self.pill.draw_words(p, box.adjusted(14, 4, -14, -4), self.words, recent=True)
         for name, box in self.boxes().items():
             radius = capsule_radius(box.height()) - .5
             p.setPen(QPen(tone("line"), 1))
@@ -2535,6 +2562,7 @@ class App:
         self.menu.addAction("Open Lekhani", self.open_settings)
         self.menu.addAction("Quit Lekhani", self.qt.quit)
         self.pill = Pill(self.c, self.menu)
+        self.c.opening.connect(self._open_meeting)
         self.settings.system_look_changed.connect(self.pill.preferences)
         self.tray = QSystemTrayIcon(icon(), self.qt)
         self.tray.setToolTip("Lekhani"); self.tray.setContextMenu(self.menu)
@@ -2573,6 +2601,13 @@ class App:
             self.settings.pages["Meetings"].toggle()
         self.settings.go("Meetings")
         self.open_settings()
+
+    def _open_meeting(self, name):
+        self.open_settings()
+        if hasattr(self.settings, "toggle_meeting"):
+            self.settings.go("Meetings", name)
+        else:
+            self.settings.go("Meetings")
 
     def open_settings(self):
         self.settings.showNormal(); self.settings.raise_(); self.settings.activateWindow()

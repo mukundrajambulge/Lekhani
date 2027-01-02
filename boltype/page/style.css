@@ -1386,6 +1386,55 @@ button.is-busy {
   overflow-y: auto;
 }
 
+.live-now {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.live-now-words {
+  margin: 0;
+  max-height: 120px;
+  overflow-y: auto;
+  font-size: var(--t-body);
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.live-now-words.is-waiting {
+  color: var(--quiet);
+}
+
+.sound-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1);
+  margin-bottom: var(--s-2);
+}
+
+.sound-at {
+  flex: 1 1 160px;
+  max-width: 420px;
+  height: 36px;
+  accent-color: var(--green);
+  cursor: pointer;
+}
+
+.transcript-at.is-play {
+  background: transparent;
+  border: 0;
+  padding: 4px 0;
+  font-family: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.transcript-at.is-play:hover {
+  color: var(--green-text);
+}
+
 .who-row {
   margin-bottom: var(--s-2);
 }

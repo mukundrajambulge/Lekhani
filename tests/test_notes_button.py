@@ -17,7 +17,7 @@ S = 16000
 
 
 class C(QObject):
-    changed, meeting_changed = Signal(), Signal()
+    changed, meeting_changed, meeting_now = Signal(), Signal(), Signal(str)
 
     def __init__(self):
         super().__init__()

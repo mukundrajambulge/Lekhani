@@ -4,6 +4,7 @@ import datetime
 import json
 import os
 import re
+import subprocess
 import threading
 import time
 from copy import deepcopy
@@ -49,7 +50,7 @@ ALL_KEYS = (
 
 BOOL_SETTINGS = (
     "live", "say_enter", "quiet", "only_here", "show_pill", "sounds", "keep_history",
-    "clean", "meeting_pc", "telegram", "drive", "drive_all", "learn_voice",
+    "clean", "meeting_pc", "meeting_sound", "telegram", "drive", "drive_all", "learn_voice",
     "learn", "screen_names", "roman", "grammar", "marks", "guess_names",
     "paragraphs", "fit", "code", "wake",
 )
@@ -170,6 +171,7 @@ class Face(QWidget):
         self._crash_times = []
         self._update_ready = False
         self._open_meeting_id = ""
+        self._seen_meeting = None
         self._meeting_search = ""
         self._meeting_folder = ""
         self._note_talking = False
@@ -232,6 +234,7 @@ class Face(QWidget):
         self._connect(c.finished, self._on_finished)
         self._connect(c.retried, self._on_retried)
         self._connect(c.meeting_changed, self._on_meeting_changed)
+        self._connect(c.meeting_now, lambda text: self._send({"meetingNow": text}))
         self._connect(c.answered, self._on_answered)
         self._connect(c.meetings_answered, self._on_meetings_answered)
         self._connect(c.meeting_rewritten, self._on_meeting_rewritten)
@@ -329,6 +332,7 @@ class Face(QWidget):
             "meetingExport": self._act_meeting_export,
             "deleteMeeting": self._act_delete_meeting,
             "meetingCopy": self._act_meeting_copy,
+            "meetingSound": self._act_meeting_sound,
             "meetingTelegram": self._act_meeting_telegram,
             "meetingDrive": self._act_meeting_drive,
             "searchMeetings": self._act_search_meetings,
@@ -365,7 +369,7 @@ class Face(QWidget):
             return
         self._last_sent = {}
         self._dirty_keys = set(ALL_KEYS)
-        view = self.VIEW(self._page_folder, self._data_folder, "index.html", self)
+        view = self.VIEW(self._page_folder, self._data_folder, "index.html", self, more={"sound.lekhani.local": self._sound_folder()})
         view.message.connect(self._on_message)
         view.ready.connect(self._on_view_ready)
         view.failed.connect(self._on_view_failed)
@@ -761,7 +765,8 @@ class Face(QWidget):
                 "folder": d.get("folder", ""),
                 "summary": d.get("summary", ""),
                 "notes": d.get("notes", ""),
-                "lines": [{"at": meeting.clock(l["at"]), "who": l["who"], "text": l["text"]} for l in d["lines"]],
+                "sound": self._sound_size(d),
+                "lines": [{"at": meeting.clock(l["at"]), "sec": l["at"], "who": l["who"], "text": l["text"]} for l in d["lines"]],
                 "speakers": meeting.speakers(d),
                 "running": self._meeting_running(d),
                 "languages": list(meeting.LANGUAGES),
@@ -986,7 +991,29 @@ class Face(QWidget):
     def _on_history_changed(self):
         self._mark("history", "canRetry", "phase", "seconds")
 
+    def _sound_folder(self):
+        folder = os.path.dirname(meeting.sound_path(self.c.meetings_folder, "x"))
+        os.makedirs(folder, exist_ok=True)
+        return folder
+
+    def _act_meeting_sound(self, data):
+        d = self._find_meeting(data.get("id"))
+        path = d and meeting.sound_path(self.c.meetings_folder, d["id"])
+        if path and os.path.exists(path):
+            subprocess.Popen(f'explorer.exe /select,"{os.path.normpath(path)}"', close_fds=True)
+
+    def _sound_size(self, d):
+        try:
+            return 0 if self._meeting_running(d) else os.path.getsize(meeting.sound_path(self.c.meetings_folder, d["id"]))
+        except OSError:
+            return 0
+
     def _on_meeting_changed(self):
+        m = self.c.meeting
+        if m and m.state == "listening" and m is not self._seen_meeting:  # started from the pill or by a call: the page shows it when it is opened
+            self._seen_meeting = m
+            if not self.isVisible():
+                self._open_meeting_id = m.data["id"]
         self._update_clock()
         self._mark("meetings", "meeting", "folders", "recordingMeeting", "meetingOptions", "lists")
 

@@ -151,6 +151,9 @@
   let meetingSearchQuery = '';
   let meetingSearchTimer = null;
   let meetingOptionsOpen = false;
+  let meetingNow = '';
+  let meetingSound = null;
+  let meetingSoundId = '';
   let shownVoice = { id: null, who: '', drawn: null }; // whose words the transcript shows; '' is everybody
   let meetingRenameTarget = null; // { id, old }
   let meetingFolderBarOpen = false;
@@ -1735,6 +1738,7 @@
     const langs = (state.lists && Array.isArray(state.lists.languages)) ? state.lists.languages : [];
 
     toggleSwitchBtn($('optMeetingPc'), s.meeting_pc);
+    toggleSwitchBtn($('optMeetingSound'), s.meeting_sound);
     $('optMeetingPc').disabled = !!(state.recordingMeeting && state.recordingMeeting.state === 'listening');
     toggleSwitchBtn($('optLearnVoice'), s.learn_voice);
     $('btnForgetVoice').hidden = !(s.learn_voice || mo.voiceKnown);
@@ -1856,6 +1860,52 @@
     });
   }
 
+  // The words being said right now; the accurate lines take their place a little later.
+  function drawMeetingNow() {
+    const box = $('liveNow');
+    const listening = state.recordingMeeting && state.recordingMeeting.state === 'listening';
+    box.parentElement.hidden = !listening || (state.settings || {}).live === false;
+    box.textContent = meetingNow || 'Listening…';
+    box.classList.toggle('is-waiting', !meetingNow);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  const soundTime = (s) => { const n = Math.floor(s || 0), h = Math.floor(n / 3600), m = Math.floor(n / 60) % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(n % 60).padStart(2, '0'); };
+  function drawSound() {
+    if (!meetingSound) return;
+    const total = Number.isFinite(meetingSound.duration) ? meetingSound.duration : 0;
+    $('btnSoundPlay').textContent = meetingSound.paused ? 'Play' : 'Pause';
+    $('soundAt').max = String(Math.max(1, Math.floor(total)));
+    if (document.activeElement !== $('soundAt') || !meetingSound.paused) $('soundAt').value = String(Math.floor(meetingSound.currentTime));
+    $('soundAt').setAttribute('aria-valuetext', soundTime(meetingSound.currentTime));
+    $('soundTime').textContent = soundTime(meetingSound.currentTime) + ' / ' + soundTime(total);
+  }
+  function closeSound() {
+    if (meetingSound) { meetingSound.pause(); meetingSound.removeAttribute('src'); meetingSound.load(); }
+    meetingSound = null;
+    meetingSoundId = '';
+  }
+  function openSound(m) {
+    $('finSound').hidden = !m.sound;
+    $('finNoSound').hidden = !!m.sound;
+    if (!m.sound) { closeSound(); return; }
+    if (meetingSoundId === m.id) return;
+    closeSound();
+    meetingSoundId = m.id;
+    meetingSound = new Audio();
+    meetingSound.preload = 'metadata';
+    ['loadedmetadata', 'timeupdate', 'play', 'pause', 'ended', 'seeked'].forEach((e) => meetingSound.addEventListener(e, drawSound));
+    const own = meetingSound;
+    own.addEventListener('error', () => { if (own === meetingSound) $('soundTime').textContent = "Can't play it here"; });
+    meetingSound.src = 'https://sound.lekhani.local/' + encodeURIComponent(m.id) + '.wav';
+    drawSound();
+  }
+  function playFrom(seconds) {
+    if (!meetingSound) return;
+    meetingSound.currentTime = seconds;
+    meetingSound.play().catch(() => {});
+  }
+
   // The row above a transcript: everybody, or one person only. Returns whether the choice differs from what was drawn last.
   function renderWho(row, m, canRename) {
     const speakers = Array.isArray(m.speakers) ? m.speakers : [];
@@ -1896,7 +1946,7 @@
     return changed;
   }
 
-  function drawTranscript(box, lines) {
+  function drawTranscript(box, lines, canPlay) {
     clearEl(box);
     const shown = shownVoice.who ? lines.filter((ln) => ln.who === shownVoice.who) : lines;
     if (!shown.length) {
@@ -1910,7 +1960,13 @@
       const row = el('div', 'transcript-row');
       const meta = el('div', 'transcript-meta');
       meta.appendChild(el('span', 'transcript-who' + (isYou ? ' is-you' : ''), who));
-      if (ln.at) meta.appendChild(el('span', 'transcript-at tabular-nums', ln.at));
+      if (ln.at && canPlay) {
+        const at = el('button', 'transcript-at is-play tabular-nums', ln.at);
+        at.type = 'button';
+        at.title = 'Hear it from here';
+        at.addEventListener('click', () => playFrom(ln.sec || 0));
+        meta.appendChild(at);
+      } else if (ln.at) meta.appendChild(el('span', 'transcript-at tabular-nums', ln.at));
       row.appendChild(meta);
       row.appendChild(el('span', 'transcript-text', ln.text || ''));
       frag.appendChild(row);
@@ -1968,6 +2024,7 @@
     const shownChanged = renderWho($('liveWho'), m);
     const atEnd = shownChanged || box.scrollTop >= box.scrollHeight - box.clientHeight - 16;
     drawTranscript(box, lines);
+    drawMeetingNow();
     if (atEnd) box.scrollTop = box.scrollHeight;
 
     if (document.activeElement !== liveMyNotes && !hasPendingAutosave('meeting:' + m.id)) {
@@ -2040,7 +2097,8 @@
 
     const tScroll = finTranscriptLines.scrollTop;
     const shownChanged = renderWho($('finWho'), m, true);
-    drawTranscript(finTranscriptLines, Array.isArray(m.lines) ? m.lines : []);
+    openSound(m);
+    drawTranscript(finTranscriptLines, Array.isArray(m.lines) ? m.lines : [], !!m.sound);
     finTranscriptLines.scrollTop = shownChanged ? 0 : tScroll;
 
     $('meetingAgainBar').hidden = !meetingAgainOpen;
@@ -2092,6 +2150,7 @@
 
   function renderMeetings() {
     const m = state.meeting;
+    if (!m || m.running) closeSound();
     if (!m) {
       stopMeetingTimer();
       showMeetingsView(meetingsOverview);
@@ -2154,6 +2213,7 @@
     act('searchMeetings', { text: meetingSearchQuery, folder: meetingFolderValue });
   });
 
+  $('optMeetingSound').addEventListener('click', () => act('set', { name: 'meeting_sound', value: !state.settings.meeting_sound }));
   $('optMeetingPc').addEventListener('click', () => act('set', { name: 'meeting_pc', value: !state.settings.meeting_pc }));
   $('optLearnVoice').addEventListener('click', () => act('set', { name: 'learn_voice', value: !state.settings.learn_voice }));
   $('btnForgetVoice').addEventListener('click', () => {
@@ -2300,6 +2360,12 @@
     $('btnMeetingMore').setAttribute('aria-expanded', String(meetingMoreOpen));
   });
 
+  $('btnSoundPlay').addEventListener('click', () => {
+    if (!meetingSound) return;
+    if (meetingSound.paused) meetingSound.play().catch(() => {}); else meetingSound.pause();
+  });
+  $('soundAt').addEventListener('input', () => { if (meetingSound) meetingSound.currentTime = Number($('soundAt').value); });
+  $('btnSoundFolder').addEventListener('click', () => { if (state.meeting) act('meetingSound', { id: state.meeting.id }); });
   $('btnMeetingCopy').addEventListener('click', () => {
     if (!state.meeting) return;
     act('meetingCopy', { id: state.meeting.id });
@@ -3682,6 +3748,11 @@
         if (micDecayTimer) clearTimeout(micDecayTimer);
         micDecayTimer = setTimeout(() => updateMicMeter(0), 220);
       }
+    }
+
+    if (typeof msg.meetingNow === 'string') {
+      meetingNow = msg.meetingNow;
+      drawMeetingNow();
     }
 
     if (typeof msg.live === 'string') {

@@ -439,7 +439,7 @@ class FakeView(QWidget):
     ready = Signal()
     failed = Signal(str)
 
-    def __init__(self, folder, data, page="index.html", parent=None):
+    def __init__(self, folder, data, page="index.html", parent=None, more=None):
         super().__init__(parent)
         self.sent = []
 
@@ -459,6 +459,9 @@ class StubController(QObject):
     retried = Signal(str, str, str)
     history_changed = Signal()
     meeting_changed = Signal()
+    meeting_now = Signal(str)
+    opening = Signal(str)
+    meetings_folder = os.path.join(tempfile.gettempdir(), "lekhani test meetings")
     answered = Signal(object, str)
     meetings_answered = Signal(str, str, list)
     meeting_rewritten = Signal(object, object, object)

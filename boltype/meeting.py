@@ -1,4 +1,4 @@
-"""The note taker: writes down a call, lecture or talk while it happens, then sums it up. Sound is never saved, only text."""
+"""The note taker: writes down a call, lecture or talk while it happens, then sums it up. The sound is kept on this PC if the user wants it, see hearing.py."""
 import json
 import os
 import re
@@ -12,6 +12,7 @@ import numpy as np
 
 from .core import RATE, cut_long, fluent, sound_key, tidy
 from .own import split_at, loudness
+from .hearing import Mix, Now
 from .loopback import Loopback
 from .voices import SAME, group
 
@@ -207,11 +208,13 @@ class Track:
     """What came in from one side and isn't text yet."""
 
     def __init__(self):
-        self.parts, self.lock, self.taken, self.loud = [], threading.Lock(), 0, []
+        self.parts, self.lock, self.taken, self.loud, self.also = [], threading.Lock(), 0, [], None
 
     def add(self, x):
         with self.lock:
             self.parts.append(x)
+            if self.also:
+                self.also(x)
 
     def take(self, everything=False, cut=split_at):
         """-> (where it starts, samples) or None"""
@@ -228,13 +231,17 @@ class Track:
 
 
 class Meeting:
+    failed = None  # what went wrong with the sound file or the live words; the notes don't need them
     me = None  # the user's own voice, see myvoice.py
     give_way = None  # is a dictation being written at this moment? Without it every dictation stops the notes completely
     until = None
+    mix = now = told = None  # the sound of both sides, the words of this moment, and who hears of them; see hearing.py
+    gathering = threading.RLock()  # two threads fetch the microphone's sound
     commands = ()  # [start, end] times in which the user spoke to the PC and not to the meeting; end is None while it goes on
 
-    def __init__(self, folder, engine, settings, microphone, pc_sound, busy, changed, close_mic):
-        """microphone: makes a started recorder; busy: is a dictation going on, which goes first; changed: called after every change."""
+    def __init__(self, folder, engine, settings, microphone, pc_sound, busy, changed, close_mic, keep_sound=False, ear=None, told=None):
+        """microphone: makes a started recorder; busy: is a dictation going on, which goes first; changed: called after every change.
+        ear: the quick listener, for words while people speak; told(text) is called with them."""
         self.engine, self.settings, self.microphone, self.busy, self.changed = engine, settings, microphone, busy, changed
         now = time.time()
         self.data = {"id": time.strftime("%Y-%m-%d_%H%M%S"), "title": time.strftime("Meeting %d %b, %H:%M"), "started": time.strftime("%Y-%m-%d %H:%M"), "seconds": 0,
@@ -242,6 +249,12 @@ class Meeting:
         self.folder, self.began, self.spoke, self.state, self.problem = folder, now, now, "listening", ""
         self.heard = []  # for every line its side and voice; in memory only, gone when the notes are finished
         self.mic, self.pc, self.ending = Track(), Track(), threading.Event()
+        self.gathering, self.told = threading.RLock(), told
+        if keep_sound or ear:
+            self.mix = Mix(sound_path(folder, self.data["id"]) if keep_sound else "", ("You", "Others") if pc_sound else ("You",))
+            self.mic.also, self.pc.also = (lambda x: self.mix.add("You", x)), (lambda x: self.mix.add("Others", x))
+        if ear:
+            self.now = Now(self.mix, ear, settings["mode"], getattr(engine, "marathi", False), busy)
         self.until, self.language, self.recent, self.closed = None, {}, [], False
         self.recorder, self.close_mic = microphone(), close_mic
         self.reopened = now
@@ -250,12 +263,27 @@ class Meeting:
             self.loop.start()
         self.thread = threading.Thread(target=self._run, daemon=True, name="meeting")
         self.thread.start()
+        threading.Thread(target=self._watch, daemon=True, name="meeting now").start()
 
     def stop(self, last=None):
         """last: when the call was seen last. What was said after that doesn't belong to it."""
         if self.until is None:
             self.until = max(0, int(((last or time.time()) - self.began) * RATE))
         self.ending.set()
+
+    def _watch(self):
+        """Fetches the sound and shows the words of this moment, also while the accurate model is at work."""
+        while not self.ending.wait(0.3):
+            self._listen()
+            if self.now:
+                try:
+                    if self.now.step() and self.told:
+                        self.told(self.now.text)
+                except Exception as e:
+                    self.now, self.failed = None, e  # the notes themselves go on
+                    self.told and self.told("")
+        if self.told:
+            self.told("")
 
     def _pc(self, x):
         self.pc.add(x)
@@ -266,6 +294,10 @@ class Meeting:
             self.rest = self.rest[n:]
 
     def _listen(self):
+        with self.gathering:
+            self._fetch()
+
+    def _fetch(self):
         """Moves new microphone sound over; after unplugging or sleep it opens the microphone again and fills the gap, so the times stay right."""
         r = self.recorder
         if self.closed:  # the notes have ended: never open the microphone again
@@ -315,7 +347,8 @@ class Meeting:
                     self.ending.set()
             self.state = "finishing"
             self.changed()
-            r, self.closed = self.recorder, True
+            with self.gathering:
+                r, self.closed = self.recorder, True
             if r:
                 try:
                     self.close_mic(r)
@@ -331,6 +364,10 @@ class Meeting:
                     parts, r.parts = r.parts, []
                 for x in parts:
                     self.mic.add(x)
+            if self.mix:
+                self.mix.close(self.until)
+                if self.mix.problem:
+                    self.failed = self.mix.problem
             self._pieces(True)
             if self.until is not None:
                 self.data["seconds"] = self.until // RATE
@@ -358,6 +395,8 @@ class Meeting:
                     x = x[:max(0, self.until - at)]
                 self.recent = [p for p in self.recent if p[1] + len(p[2]) > at - 180 * RATE] + [(who, at, x)]
                 self._piece(who, at, x, everything)
+                if self.now:
+                    self.now.done[who] = at + len(piece[1])
                 self._listen()
 
     def _without_commands(self, x, at):
@@ -661,6 +700,10 @@ def load(folder):
 
 
 def delete(folder, data):
-    path = os.path.join(folder, data["id"] + ".json")
-    if os.path.exists(path):
-        os.remove(path)
+    for path in (os.path.join(folder, data["id"] + ".json"), sound_path(folder, data["id"])):
+        if os.path.exists(path):
+            os.remove(path)
+
+
+def sound_path(folder, name):
+    return os.path.join(folder, "sound", name + ".wav")
