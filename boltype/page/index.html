@@ -206,9 +206,16 @@
               <div class="option-row">
                 <div class="option-label-group">
                   <span class="option-label">Save the meeting's sound</span>
-                  <p class="hint-text">On this PC only, about 58 MB an hour</p>
+                  <p class="hint-text">On this PC, about 58 MB an hour</p>
                 </div>
                 <button id="optMeetingSound" class="lk-switch" type="button" role="switch" aria-checked="false" aria-pressed="false" aria-label="Save the meeting's sound"><span class="lk-switch-thumb"></span></button>
+              </div>
+              <div class="option-row">
+                <div class="option-label-group">
+                  <span class="option-label">Move sound to Google Drive after 3 days</span>
+                  <p id="optSoundDriveHint" class="hint-text">Then it is deleted from this PC. The text stays here.</p>
+                </div>
+                <button id="optSoundDrive" class="lk-switch" type="button" role="switch" aria-checked="false" aria-pressed="false" aria-label="Move sound to Google Drive after 3 days"><span class="lk-switch-thumb"></span></button>
               </div>
               <div class="option-row">
                 <span class="option-label">Write down PC sound</span>
@@ -447,8 +454,12 @@
                   <input id="soundAt" class="sound-at" type="range" min="0" max="1" step="1" value="0" aria-label="Place in the recording">
                   <span id="soundTime" class="hint-text tabular-nums"></span>
                   <button id="btnSoundFolder" class="btn btn-quiet" type="button">Show the file</button>
+                  <button id="btnSoundDrive" class="btn btn-quiet" type="button">Move to Google Drive now</button>
                 </div>
-                <p id="finNoSound" class="hint-text" hidden>The sound of this meeting wasn't saved.</p>
+                <div class="btn-row sound-place-row">
+                  <p id="finNoSound" class="hint-text"></p>
+                  <button id="btnSoundThere" class="btn btn-quiet" type="button" hidden>Show in Google Drive</button>
+                </div>
                 <div id="finWho" class="btn-row who-row" hidden></div>
                 <div id="finTranscriptLines" class="transcript-list"></div>
               </div>

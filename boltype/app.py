@@ -44,10 +44,11 @@ FOLDER = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "BolTy
 MODES = {"auto": "Auto (Hindi, Marathi, English and mixed)", "hi": "Hindi + English", "mr": "Marathi + English", "en": "English (still notices Marathi and Hindi)"}
 DEFAULTS = {"mode": "auto", "key": "Right Ctrl", "command_key": "Right Alt", "wake": False, "roman": False, "marks": True, "show_pill": True, "sounds": False, "idle_minutes": 5,
             "keep_history": True, "dictionary": [], "corrections": [], "welcomed": False, "theme": DEFAULT_THEME, "startup_set": False, "pill_at": None, "clean": True, "fit": True, "leave_out": [],
-            "styles": {}, "shortcuts": {}, "telegram": False, "drive": False, "drive_all": True, "drive_docs": {}, "drive_waiting": [], "copy_to": "", "apps": {}, "mic": "", "grammar": True, "guess_names": True, "snippets": [], "my_name": "", "learn": True, "learned": [], "noticed": [], "ignored": [], "meeting_pc": True, "meeting_sound": True, "quick": False, "learn_voice": False, "auto_meeting": "start", "only_here": False, "say_enter": True, "live": True, "summary_language": "English", "notes_kind": "meeting", "paragraphs": True, "guided": False, "quiet": True, "screen_names": True, "code": True,
+            "styles": {}, "shortcuts": {}, "telegram": False, "drive": False, "drive_all": True, "drive_docs": {}, "drive_waiting": [], "copy_to": "", "apps": {}, "mic": "", "grammar": True, "guess_names": True, "snippets": [], "my_name": "", "learn": True, "learned": [], "noticed": [], "ignored": [], "meeting_pc": True, "meeting_sound": True, "sound_to_drive": None, "quick": False, "learn_voice": False, "auto_meeting": "start", "only_here": False, "say_enter": True, "live": True, "summary_language": "English", "notes_kind": "meeting", "paragraphs": True, "guided": False, "quiet": True, "screen_names": True, "code": True,
             "rewrites": [["Polish", "Improve the wording: clear, correct and natural. Keep the meaning and the language."], ["Shorter", "Make this shorter. Keep every fact."],
                          ["To English", "Translate to natural English."], ["AI prompt", "Turn this into a clear prompt for an AI assistant: the goal, the details, and what the result should look like."]]}
 COMMAND_QUIET, COMMAND_LONGEST = 1.1, 15  # seconds: a voice command ends this long after its last word, and never runs longer
+SOUND_DAYS = 3  # a meeting's sound stays on this PC this long before it moves to the user's Google Drive, if they want that
 LONGEST = 600  # seconds, in case the key gets stuck
 MOVED = "Click where the text should go, or press Ctrl+V"
 FAILED = "Not written yet. Press Try again."
@@ -287,6 +288,7 @@ class Controller(QObject):
     meeting_now, opening = Signal(str), Signal(str)  # the words being said in a meeting; a meeting to open in the window
     meetings_answered, meeting_rewritten = Signal(str, str, list), Signal(object, object, object)
     fixed, lesson, said, drive_changed = Signal(str, str, bool), Signal(), Signal(str), Signal(str)
+    sound_moved = Signal(object, str, str)  # a meeting, what happened to its sound, how to find it in the Drive
     unplaced, placed, told, named = Signal(str), Signal(), Signal(str), Signal(object, int, int)
     sent, called, signed_in, newer = Signal(str, str), Signal(str), Signal(), Signal()
     retried, name_undone = Signal(str, str, str), Signal(list)
@@ -328,6 +330,10 @@ class Controller(QObject):
         self.meeting_changed.connect(self._meeting_done)
         self.meeting_rewritten.connect(self._meeting_rewritten)
         self.sent.connect(self._sent)
+        self.sound_moved.connect(self._sound_moved)
+        self.sound_next, self.moving = 0.0, False
+        if store["sound_to_drive"] is None:  # somebody new decides when they connect their Drive
+            store["sound_to_drive"] = bool(self.drive.connected)
         self.called.connect(self._called)
         self.signed_in.connect(self._signed_in)
         self.updating, self.my_voice = False, MyVoice(store.folder)
@@ -435,6 +441,70 @@ class Controller(QObject):
                     self.said.emit(str(e) if isinstance(e, Problem) else "Google Drive: not saved yet. I'll try again")
         threading.Thread(target=work, daemon=True, name="drive").start()
 
+    def move_sounds(self, now=False):
+        """A meeting's sound goes to the user's Google Drive after SOUND_DAYS, or when they ask for it. One step at a time: first it is copied;
+        in a later round, when Google says it has the whole file, the one on this PC is deleted. The text always stays here."""
+        if self.moving or self.session or not self.drive.connected or time.time() < self.sound_next and not now or self.meeting and self.meeting.state != "done":
+            return
+        self.sound_next = time.time() + 60
+        for d in self.meetings():
+            path = meeting.sound_path(self.meetings_folder, d["id"])
+            try:
+                old = time.time() - os.path.getmtime(path) > SOUND_DAYS * 86400
+            except OSError:
+                continue
+            if d.get("sound_now") or self.store["sound_to_drive"] and old:
+                if time.time() > self.sound_wait.get(d["id"], 0):
+                    break
+        else:
+            return
+        self.moving, known = True, d.get("sound_drive", "")
+
+        def work():
+            did, where = "", known
+            try:
+                if not known:
+                    where = self.drive.keep_sound(path, f"{d['id']} {d['title']}")
+                    did = "copied"
+                else:
+                    there = self.drive.has_sound(known, path)
+                    if there:
+                        os.remove(path)
+                    did = "moved" if there else "lost" if there is None else "waiting"
+            except PermissionError:
+                did = "waiting"  # it is being played
+            except Exception as e:
+                did = "failed"
+                where = str(e) if isinstance(e, Problem) else "Google Drive: the sound isn't saved yet. I'll try again"
+                if not isinstance(e, Problem):
+                    log(e)
+            self.sound_moved.emit(d, did, where)
+        threading.Thread(target=work, daemon=True, name="sound to drive").start()
+
+    sound_wait = {}  # meeting -> when to look again
+
+    def _sound_moved(self, d, did, where):
+        self.moving = False
+        if did == "copied":
+            d["sound_drive"] = where
+        elif did == "moved":
+            d.pop("sound_now", None)
+        elif did == "lost":  # taken out of the Drive before Google had it: once more
+            d.pop("sound_drive", None)
+        self.sound_wait = {**self.sound_wait, d["id"]: time.time() + {"failed": 900, "waiting": 60}.get(did, 30)}
+        if did == "failed" and d.get("sound_now"):
+            self.show(where, 6)
+        if did in ("copied", "moved", "lost"):
+            self.save_meeting(d)
+        self.meeting_changed.emit()
+
+    def sound_to_drive(self, d):
+        """The button: now, and not after some days."""
+        d["sound_now"] = True
+        self.sound_wait = {k: v for k, v in self.sound_wait.items() if k != d["id"]}
+        self.save_meeting(d)
+        self.move_sounds(True)
+
     def _sent(self, what, doc):
         if doc:
             self.store["drive_docs"] = {**self.store["drive_docs"], what: doc}
@@ -494,6 +564,7 @@ class Controller(QObject):
     def _idle(self):
         self._update()
         self.send_waiting()
+        self.move_sounds()
         if time.monotonic() >= self._tidy_next:
             self.tidy_sounds()
         self.worker.submit(self.engine.unload_if_idle, self.store["idle_minutes"])

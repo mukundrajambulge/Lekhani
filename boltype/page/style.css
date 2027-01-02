@@ -43,6 +43,11 @@
   --red: #C2354A;
   --red-hover: #9E2A3B;
   --on-red: #FFFFFF;
+  --voice-0: #2457A6; /* the names of other people in a transcript */
+  --voice-1: #8A3A86;
+  --voice-2: #855600;
+  --voice-3: #A5402D;
+  --voice-4: #46691C;
   --scrim: rgba(20, 35, 31, 0.28);
   --scroll-thumb: rgba(20, 35, 31, 0.22);
   --scroll-thumb-hover: rgba(20, 35, 31, 0.4);
@@ -92,6 +97,11 @@ html.dark {
   --red: #D9566A;
   --red-hover: #C2354A;
   --on-red: #FFFFFF;
+  --voice-0: #8FB6F2;
+  --voice-1: #DDA0D8;
+  --voice-2: #E0B565;
+  --voice-3: #EE9C8A;
+  --voice-4: #A9CF86;
   --scrim: rgba(16, 24, 22, 0.52);
   --scroll-thumb: rgba(238, 243, 240, 0.24);
   --scroll-thumb-hover: rgba(238, 243, 240, 0.42);
@@ -1535,19 +1545,46 @@ button.is-busy {
   display: flex;
   flex-direction: column;
   max-width: 820px;
-  border-top: 1px solid var(--line);
 }
 
 .transcript-row {
-  display: grid;
-  grid-template-columns: 140px 1fr;
-  gap: var(--s-2);
-  padding: var(--s-2) 0;
-  border-bottom: 1px solid var(--line);
-  align-items: baseline;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding-top: var(--s-2);
+}
+
+.transcript-row.is-more {
+  padding-top: 4px;
+}
+
+.transcript-row.is-you {
+  align-items: flex-end;
+}
+
+.transcript-row.is-more .transcript-who {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.transcript-said {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-1);
+  max-width: 88%;
+}
+
+.transcript-row.is-you .transcript-said {
+  flex-direction: row-reverse;
 }
 
 .transcript-meta {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -1557,11 +1594,18 @@ button.is-busy {
 .transcript-who {
   font-size: var(--t-sm);
   font-weight: 600;
-  color: var(--text);
+  color: var(--green-text);
 }
 
-.transcript-who.is-you {
-  color: var(--green-text);
+.transcript-who[data-voice="0"] { color: var(--voice-0); }
+.transcript-who[data-voice="1"] { color: var(--voice-1); }
+.transcript-who[data-voice="2"] { color: var(--voice-2); }
+.transcript-who[data-voice="3"] { color: var(--voice-3); }
+.transcript-who[data-voice="4"] { color: var(--voice-4); }
+
+.transcript-row.is-you .transcript-text {
+  border-color: var(--green-soft);
+  background: var(--green-soft);
 }
 
 .transcript-at {
@@ -1570,6 +1614,10 @@ button.is-busy {
 }
 
 .transcript-text {
+  padding: var(--s-1) var(--s-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--page);
   font-size: var(--t-body);
   font-weight: 400;
   line-height: 1.5;

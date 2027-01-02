@@ -2231,6 +2231,27 @@ class ShortWait(unittest.TestCase):
         text = for_ai({"title": "Budget", "started": "2027-01-01 10:00", "notes": "ask Asha", "lines": [{"at": 65, "who": "You", "text": "नमस्ते everyone"}]})
         self.assertIn("[1:05] You: नमस्ते everyone", text); self.assertIn("ask Asha", text); self.assertIn("to-dos", text)
 
+    def test_short_lines_in_a_meeting_keep_the_language(self):
+        import threading
+        from boltype import meeting as M
+        for mode in ("auto", "en", "hi"):
+            asked = []
+            class E:
+                silent = staticmethod(lambda x: False)
+                turns = staticmethod(lambda x: [(0, len(x), None, len(x) / 16000)])
+                def transcribe(self, x, mode, language=None):
+                    asked.append(language); got = language or ("en" if len(x) < 40000 else "hi"); return f"{got} words", got
+            m = M.Meeting.__new__(M.Meeting); m.engine, m.busy, m.changed, m.ending, m.loop = E(), lambda: False, lambda: None, threading.Event(), None
+            m.settings = {"mode": mode, "leave_out": [], "corrections": [], "dictionary": [], "roman": False}
+            m.folder, m.data, m.heard, m.me, m.language, m.began = tempfile.mkdtemp(), {"id": "a", "lines": []}, [], None, {}, 0
+            for at, s in ((0, 1.5), (2, 5), (8, 1.5)):
+                m._piece("Others", at * 16000, np.ones(int(s * 16000), np.float32), True)
+            text = [l["text"].lower() for l in m.data["lines"]]
+            if mode == "hi":
+                self.assertEqual(asked, [None] * 3)
+            else:  # the first words are written again when the language is known, and a word or two later keeps it
+                self.assertEqual(asked, [None, None, "hi", "hi"]); self.assertTrue(all(t.startswith("hi words") for t in text), text)
+
     def test_a_short_last_piece_is_heard_with_the_one_before(self):
         done, texts, ask = self.together("We should meet tomorrow.")
         self.assertEqual((done, texts), (True, ["We should meet tomorrow.", ""]))

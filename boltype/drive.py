@@ -4,6 +4,7 @@ The permission is drive.file: only files BolType made, nothing else in the Drive
 The key and the sign-in are kept in drive.json, encrypted by Windows for this Windows user."""
 import base64
 import ctypes
+import filecmp
 import glob
 import hashlib
 import html
@@ -14,6 +15,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import time
 import urllib.error
 import urllib.parse
@@ -25,7 +27,7 @@ from xml.sax.saxutils import escape
 AUTH, TOKEN, API = "https://accounts.google.com/o/oauth2/v2/auth", "https://oauth2.googleapis.com/token", "https://www.googleapis.com"
 REVOKE = "https://oauth2.googleapis.com/revoke"
 SCOPE = "https://www.googleapis.com/auth/drive.file"
-FOLDER, OLD_FOLDER = "Lekhani notes", "BolType notes"
+FOLDER, OLD_FOLDER, SOUNDS = "Lekhani notes", "BolType notes", "Meeting sound"
 DOC, DIR = "application/vnd.google-apps.document", "application/vnd.google-apps.folder"
 
 
@@ -279,16 +281,63 @@ class Drive:
             except Problem:
                 pass  # forgotten here in any case
 
-    def _call(self, method, path, body=None, kind="application/json"):
+    def keep_sound(self, path, name):
+        """Copies a meeting's sound into the Drive. name: one of its own, without an ending. -> how to find it again, see has_sound()"""
+        name = re.sub(r'[\x00-\x1f<>:"/\\|?*\s]+', " ", name).strip(" .")[:120] + ".wav"
+        if self.keys.get("place"):
+            if not os.path.isdir(self.keys["place"]):
+                raise Problem("Google Drive isn't running on this PC. Open the Google Drive app")
+            there = os.path.join(self.folder, SOUNDS, name)
+            try:
+                os.makedirs(os.path.dirname(there), exist_ok=True)
+                shutil.copyfile(path, there)
+                if not filecmp.cmp(path, there, False):
+                    raise OSError("the copy is different")
+            except OSError:
+                raise Problem("Google Drive on this PC doesn't take the file. Is it full or closed?") from None
+            return name
+        size = os.path.getsize(path)
+        about = json.dumps({"name": name, "parents": [self._folder()]}).encode()
+        where = self._call("POST", "/upload/drive/v3/files?uploadType=resumable&fields=id", about, answer=lambda r: r.headers["Location"])
+        if not (where or "").startswith(API + "/"):
+            raise Problem("Google Drive did not take the sound")
+        with open(path, "rb") as f:
+            return self._call("PUT", where[len(API):], f, "audio/wav", more={"Content-Length": str(size)}, wait=1800)["id"]
+
+    def sound_place(self, known):
+        """Where the user can find it: a file on this PC or a web address."""
+        return os.path.join(self.folder, SOUNDS, os.path.basename(known)) if self.keys.get("place") else f"https://drive.google.com/file/d/{urllib.parse.quote(known, safe='')}/view"
+
+    def has_sound(self, known, path):
+        """Has Google really got the whole file? -> True, False (not yet) or None (it isn't there any more). Only after True may the one here go."""
+        if self.keys.get("place"):
+            there = self.sound_place(known)
+            if not os.path.isdir(self.keys["place"]):
+                return False
+            if not os.path.exists(there):
+                return None
+            try:  # Google's app writes the file's number in the Drive beside it; until it is uploaded that begins with "local"
+                with open(there + ":user.drive.id", "rb") as f:
+                    number = f.read(200)
+            except OSError:
+                return False
+            return len(number) > 10 and not number.startswith(b"local") and filecmp.cmp(path, there, False)
+        got = self._call("GET", f"/drive/v3/files/{urllib.parse.quote(known, safe='')}?fields=md5Checksum,trashed")
+        if not got or got.get("trashed"):
+            return None
+        with open(path, "rb") as f:
+            return got.get("md5Checksum") == hashlib.file_digest(f, "md5").hexdigest()
+
+    def _call(self, method, path, body=None, kind="application/json", more={}, wait=60, answer=lambda r: json.loads(r.read() or b"{}")):
         if not self.connected:
             raise Problem("Connect Google Drive first")
         if time.time() > self.until or not self.access:
             got = self._form(TOKEN, {"client_id": self.keys["id"], "client_secret": self.keys["secret"], "refresh_token": self.keys["refresh"], "grant_type": "refresh_token"})
             self.access, self.until = got["access_token"], time.time() + got.get("expires_in", 3600) - 60
-        q = urllib.request.Request(API + path, body, {"Authorization": f"Bearer {self.access}", "Content-Type": kind}, method=method)
+        q = urllib.request.Request(API + path, body, {"Authorization": f"Bearer {self.access}", "Content-Type": kind, **more}, method=method)
         try:
-            with urllib.request.urlopen(q, timeout=60) as r:
-                return json.loads(r.read() or b"{}")
+            with urllib.request.urlopen(q, timeout=wait) as r:
+                return answer(r)
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return None

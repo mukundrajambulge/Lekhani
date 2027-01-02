@@ -99,5 +99,103 @@ class Live(unittest.TestCase):
         busy[0] = False; n.step(); self.assertTrue(n.text); self.assertEqual(n.at if len(n.sound) else 20 * S - n.pieces[-1][1] + 10 * S, 10 * S)
 
 
+class ToDrive(unittest.TestCase):
+    """After some days a meeting's sound moves to the user's Drive, and nothing is deleted here before Google has all of it."""
+
+    def setUp(self):
+        from boltype import app, drive, meeting
+        self.app, self.M, self.D = app, meeting, drive
+        self.folder, self.place = tempfile.mkdtemp(), tempfile.mkdtemp()
+        self.drive = drive.Drive(self.folder); self.drive.keys = {"place": self.place}
+        self.d = {"id": "2027-01-02_225805", "title": "Plan: A/B?", "lines": []}; self.events = []
+        self.path = meeting.sound_path(self.folder, self.d["id"]); os.makedirs(os.path.dirname(self.path))
+        with open(self.path, "wb") as f:
+            f.write(os.urandom(50000))
+        C = app.Controller; t = self
+
+        class Stub:
+            moving, sound_next, sound_wait, session, meeting, drive, store = False, 0, {}, None, None, t.drive, {"sound_to_drive": True}
+            meetings_folder = t.folder
+            move_sounds, _sound_moved, sound_to_drive = C.move_sounds, C._sound_moved, C.sound_to_drive
+            meetings = lambda s: [t.d]
+            save_meeting = lambda s, d: t.events.append("kept")
+            show = lambda s, *a: t.events.append(a[0])
+
+            class meeting_changed:
+                emit = staticmethod(lambda: None)
+
+            class sound_moved:
+                emit = staticmethod(lambda *a: t.events.append(a))
+        self.c = Stub()
+
+    def round(self):
+        self.c.sound_next, self.c.sound_wait, self.events[:] = 0, {}, []
+        self.c.move_sounds()
+        for _ in range(200):
+            if self.events or not self.c.moving:
+                break
+            time.sleep(.01)
+        if self.events:
+            e = self.events[0]; self.c._sound_moved(*e); return e[1]
+
+    def old(self, days):
+        os.utime(self.path, (time.time() - days * 86400,) * 2)
+
+    def mark(self, text):
+        with open(self.drive.sound_place(self.d["sound_drive"]) + ":user.drive.id", "w") as f:
+            f.write(text)
+
+    def test_three_days_then_proof_then_deleted(self):
+        self.old(2.9); self.assertIsNone(self.round())
+        self.old(3.1); self.assertEqual(self.round(), "copied"); self.assertTrue(os.path.exists(self.path))
+        self.assertEqual(self.round(), "waiting")  # Google's app says nothing about it
+        self.mark("local-1234567890"); self.assertEqual(self.round(), "waiting"); self.assertTrue(os.path.exists(self.path))
+        self.mark("1AbCdEfGhIjKlMnOpQrStUv"); self.assertEqual(self.round(), "moved"); self.assertFalse(os.path.exists(self.path))
+        self.assertTrue(os.path.exists(self.drive.sound_place(self.d["sound_drive"]))); self.assertIsNone(self.round())
+
+    def test_a_different_copy_or_none_deletes_nothing(self):
+        self.old(4); self.round(); self.mark("1AbCdEfGhIjKlMnOpQrStUv")
+        there = self.drive.sound_place(self.d["sound_drive"])
+        with open(there, "r+b") as f:
+            f.write(b"xxxx")
+        self.assertEqual(self.round(), "waiting"); os.remove(there); self.assertEqual(self.round(), "lost")
+        self.assertTrue(os.path.exists(self.path)); self.assertEqual(self.round(), "copied")
+
+    def test_switched_off_and_the_button(self):
+        self.old(9); self.c.store["sound_to_drive"] = False; self.assertIsNone(self.round())
+        self.old(0); self.d["sound_now"] = True; self.assertEqual(self.round(), "copied"); self.mark("1AbCdEfGhIjKlMnOpQrStUv")
+        self.assertEqual(self.round(), "moved"); self.assertNotIn("sound_now", self.d)
+
+    def test_drive_closed_or_meeting_running(self):
+        self.old(9); self.drive.keys = {"place": self.place + "x"}; self.assertEqual(self.round(), "failed"); self.assertTrue(os.path.exists(self.path))
+        self.drive.keys = {}; self.assertIsNone(self.round()); self.drive.keys = {"place": self.place}
+        self.c.meeting = type("M", (), {"state": "listening"}); self.assertIsNone(self.round())
+
+    def test_by_google_sign_in(self):
+        import hashlib
+        import json
+        from unittest.mock import patch
+        calls = []; raw = np.fromfile(self.path, np.uint8).tobytes(); md5 = [hashlib.md5(raw).hexdigest()]
+
+        class Answer:
+            def __init__(self, got, place=""):
+                self.got, self.headers = got, {"Location": place}
+            read = lambda s: json.dumps(s.got).encode()
+            __enter__ = lambda s: s
+            __exit__ = lambda s, *a: None
+
+        def web(q, timeout):
+            calls.append((q.get_method(), q.full_url, q.data.read() if hasattr(q.data, "read") else q.data, dict(q.headers)))
+            if q.get_method() == "POST":
+                return Answer({}, self.D.API + "/upload/drive/v3/files?upload_id=7")
+            return Answer({"files": [{"id": "dir"}]} if "files?q" in q.full_url else {"id": "abc"} if q.get_method() == "PUT" else {"md5Checksum": md5[0]})
+        self.drive.keys, self.drive.access, self.drive.until = {"refresh": "r", "id": "i", "secret": "s"}, "a", time.time() + 999
+        with patch.object(self.D.urllib.request, "urlopen", web):
+            self.old(4); self.assertEqual(self.round(), "copied"); put = [c for c in calls if c[0] == "PUT"][0]
+            self.assertEqual(put[2], raw); self.assertEqual(put[3]["Content-length"], str(len(raw))); self.assertEqual(self.d["sound_drive"], "abc")
+            good, md5[0] = md5[0], "0"; self.assertEqual(self.round(), "waiting"); self.assertTrue(os.path.exists(self.path))
+            md5[0] = good; self.assertEqual(self.round(), "moved"); self.assertFalse(os.path.exists(self.path))
+
+
 if __name__ == "__main__":
     unittest.main()

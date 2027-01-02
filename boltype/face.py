@@ -7,6 +7,7 @@ import re
 import subprocess
 import threading
 import time
+import webbrowser
 from copy import deepcopy
 
 from PySide6.QtCore import QTimer, Qt, Signal
@@ -14,6 +15,7 @@ from PySide6.QtGui import QColor, QGuiApplication, QPalette
 from PySide6.QtWidgets import QApplication, QFileDialog, QVBoxLayout, QWidget
 
 from . import meeting, win
+from .app import SOUND_DAYS
 from .own import loudness
 from .webview import View
 from .window import DriveSetup, Guide, Home, copy, look, prompt, style
@@ -50,7 +52,7 @@ ALL_KEYS = (
 
 BOOL_SETTINGS = (
     "live", "say_enter", "quiet", "only_here", "show_pill", "sounds", "keep_history",
-    "clean", "meeting_pc", "meeting_sound", "telegram", "drive", "drive_all", "learn_voice",
+    "clean", "meeting_pc", "meeting_sound", "sound_to_drive", "telegram", "drive", "drive_all", "learn_voice",
     "learn", "screen_names", "roman", "grammar", "marks", "guess_names",
     "paragraphs", "fit", "code", "wake",
 )
@@ -333,6 +335,7 @@ class Face(QWidget):
             "deleteMeeting": self._act_delete_meeting,
             "meetingCopy": self._act_meeting_copy,
             "meetingSound": self._act_meeting_sound,
+            "soundToDrive": self._act_sound_to_drive,
             "meetingTelegram": self._act_meeting_telegram,
             "meetingDrive": self._act_meeting_drive,
             "searchMeetings": self._act_search_meetings,
@@ -766,6 +769,8 @@ class Face(QWidget):
                 "summary": d.get("summary", ""),
                 "notes": d.get("notes", ""),
                 "sound": self._sound_size(d),
+                "soundPlace": self._sound_place(d),
+                "driveOn": bool(c.drive.connected),
                 "lines": [{"at": meeting.clock(l["at"]), "sec": l["at"], "who": l["who"], "text": l["text"]} for l in d["lines"]],
                 "speakers": meeting.speakers(d),
                 "running": self._meeting_running(d),
@@ -999,8 +1004,38 @@ class Face(QWidget):
     def _act_meeting_sound(self, data):
         d = self._find_meeting(data.get("id"))
         path = d and meeting.sound_path(self.c.meetings_folder, d["id"])
+        if d and not os.path.exists(path) and d.get("sound_drive") and self.c.drive.connected:
+            path = self.c.drive.sound_place(d["sound_drive"])
+            if path.startswith("https://"):
+                return webbrowser.open(path)
+            if not os.path.exists(path):
+                return self.c.show("It isn't in your Google Drive folder any more", 5)
         if path and os.path.exists(path):
             subprocess.Popen(f'explorer.exe /select,"{os.path.normpath(path)}"', close_fds=True)
+
+    def _act_sound_to_drive(self, data):
+        d = self._find_meeting(data.get("id"))
+        if d is None or not self._sound_size(d):
+            return
+        if self.c.drive.connected:
+            self.c.sound_to_drive(d)
+            self._mark("meeting")
+        else:
+            DriveSetup(self).exec()
+
+    def _sound_place(self, d):
+        """One short line about where the sound is, or ""."""
+        size, known = self._sound_size(d), d.get("sound_drive")
+        if not size:
+            return "The sound is in your Google Drive." if known else ""
+        if known:
+            return "Uploading to Google Drive. It stays on this PC until Google has all of it."
+        if d.get("sound_now"):
+            return "Waiting to go to Google Drive"
+        if self.c.store["sound_to_drive"] and self.c.drive.connected:
+            day = datetime.datetime.fromtimestamp(os.path.getmtime(meeting.sound_path(self.c.meetings_folder, d["id"])) + SOUND_DAYS * 86400)
+            return f"On this PC. Moves to Google Drive on {day.day} {day:%B}."
+        return "On this PC"
 
     def _sound_size(self, d):
         try:

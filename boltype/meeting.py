@@ -235,6 +235,7 @@ class Meeting:
     me = None  # the user's own voice, see myvoice.py
     give_way = None  # is a dictation being written at this moment? Without it every dictation stops the notes completely
     until = None
+    unsure = ()  # short lines whose language isn't known yet: (who, line, sound, language used)
     mix = now = told = None  # the sound of both sides, the words of this moment, and who hears of them; see hearing.py
     gathering = threading.RLock()  # two threads fetch the microphone's sound
     commands = ()  # [start, end] times in which the user spoke to the PC and not to the meeting; end is None while it goes on
@@ -424,15 +425,30 @@ class Meeting:
         d = self.settings
         for a, b, voice, seconds in one_by_one(turns(x, self.engine.turns)) or [(0, len(x), None, len(x) / RATE)]:
             long = seconds >= 2.5  # the language can't be heard in a word or two: then the one of before
-            text, language = self.engine.transcribe(x[a:b], d["mode"], None if long or d["mode"] != "auto" else self.language.get(who))
+            text, language = self.engine.transcribe(x[a:b], d["mode"], None if long or d["mode"] not in ("auto", "en") else self.language.get(who))
             if long and language:
+                self._heard_first(who, language)
                 self.language[who] = language
-            text = tidy(fluent(text, d["leave_out"]), d["corrections"], d["dictionary"], d["roman"], False, False, [])
+            text = self._tidy(text)
             if text:
                 self.spoke = time.time()
-                self._show([*zip(self.data["lines"], self.heard), ({"at": (at + a) // RATE, "who": who, "text": text}, ("mic" if mic else "pc", voice, seconds, at + a, at))])
+                line = {"at": (at + a) // RATE, "who": who, "text": text}
+                if not long and who not in self.language and d["mode"] in ("auto", "en"):
+                    self.unsure = [*self.unsure, (who, line, x[a:b], language)][-4:]
+                self._show([*zip(self.data["lines"], self.heard), (line, ("mic" if mic else "pc", voice, seconds, at + a, at))])
                 save(self.folder, self.data)
                 self.changed()
+
+    def _tidy(self, text):
+        d = self.settings
+        return tidy(fluent(text, d["leave_out"]), d["corrections"], d["dictionary"], d["roman"], False, False, [])
+
+    def _heard_first(self, who, language):
+        """The words at the very beginning were written before the language was known: again, if it is another one."""
+        mine, self.unsure = [u for u in self.unsure if u[0] == who], [u for u in self.unsure if u[0] != who]
+        for _, line, x, was in mine:
+            if was != language:
+                line["text"] = self._tidy(self.engine.transcribe(x, self.settings["mode"], language)[0]) or line["text"]
 
     def _show(self, together):
         """together: (line, its voice) pairs. Puts them in order and names everybody again."""

@@ -1739,6 +1739,8 @@
 
     toggleSwitchBtn($('optMeetingPc'), s.meeting_pc);
     toggleSwitchBtn($('optMeetingSound'), s.meeting_sound);
+    toggleSwitchBtn($('optSoundDrive'), s.sound_to_drive && mo.drive);
+    $('optSoundDriveHint').textContent = mo.drive ? 'Then it is deleted from this PC. The text stays here.' : 'Connect Google Drive first.';
     $('optMeetingPc').disabled = !!(state.recordingMeeting && state.recordingMeeting.state === 'listening');
     toggleSwitchBtn($('optLearnVoice'), s.learn_voice);
     $('btnForgetVoice').hidden = !(s.learn_voice || mo.voiceKnown);
@@ -1887,7 +1889,9 @@
   }
   function openSound(m) {
     $('finSound').hidden = !m.sound;
-    $('finNoSound').hidden = !!m.sound;
+    $('finNoSound').textContent = m.soundPlace || "The sound of this meeting wasn't saved.";
+    $('btnSoundThere').hidden = !!m.sound || !m.soundPlace;
+    $('btnSoundDrive').hidden = !/^On this PC/.test(m.soundPlace || '');
     if (!m.sound) { closeSound(); return; }
     if (meetingSoundId === m.id) return;
     closeSound();
@@ -1946,6 +1950,8 @@
     return changed;
   }
 
+  // Like a chat: you on the right, everybody else on the left, each with a colour of their own.
+  const isMe = (who) => /^(you|me)$/i.test(who);
   function drawTranscript(box, lines, canPlay) {
     clearEl(box);
     const shown = shownVoice.who ? lines.filter((ln) => ln.who === shownVoice.who) : lines;
@@ -1954,12 +1960,16 @@
       return;
     }
     const frag = document.createDocumentFragment();
+    const others = [...new Set(lines.map((ln) => String(ln.who || '')))].filter((w) => !isMe(w));
+    let before = null;
     shown.forEach((ln) => {
       const who = String(ln.who || '');
-      const isYou = who.toLowerCase() === 'you' || who.toLowerCase() === 'me';
-      const row = el('div', 'transcript-row');
+      const row = el('div', 'transcript-row' + (isMe(who) ? ' is-you' : '') + (who === before ? ' is-more' : ''));
+      const name = el('span', 'transcript-who', who);
+      if (!isMe(who)) name.dataset.voice = String(others.indexOf(who) % 5);
+      row.appendChild(name); // hidden from the eye when the same person goes on, still read aloud
+      before = who;
       const meta = el('div', 'transcript-meta');
-      meta.appendChild(el('span', 'transcript-who' + (isYou ? ' is-you' : ''), who));
       if (ln.at && canPlay) {
         const at = el('button', 'transcript-at is-play tabular-nums', ln.at);
         at.type = 'button';
@@ -1967,8 +1977,10 @@
         at.addEventListener('click', () => playFrom(ln.sec || 0));
         meta.appendChild(at);
       } else if (ln.at) meta.appendChild(el('span', 'transcript-at tabular-nums', ln.at));
-      row.appendChild(meta);
-      row.appendChild(el('span', 'transcript-text', ln.text || ''));
+      const said = el('div', 'transcript-said');
+      said.appendChild(el('span', 'transcript-text', ln.text || ''));
+      said.appendChild(meta);
+      row.appendChild(said);
       frag.appendChild(row);
     });
     box.appendChild(frag);
@@ -2213,6 +2225,10 @@
     act('searchMeetings', { text: meetingSearchQuery, folder: meetingFolderValue });
   });
 
+  $('optSoundDrive').addEventListener('click', () => {
+    if ((state.meetingOptions || {}).drive) act('set', { name: 'sound_to_drive', value: !state.settings.sound_to_drive });
+    else act('driveSetup');
+  });
   $('optMeetingSound').addEventListener('click', () => act('set', { name: 'meeting_sound', value: !state.settings.meeting_sound }));
   $('optMeetingPc').addEventListener('click', () => act('set', { name: 'meeting_pc', value: !state.settings.meeting_pc }));
   $('optLearnVoice').addEventListener('click', () => act('set', { name: 'learn_voice', value: !state.settings.learn_voice }));
@@ -2365,6 +2381,8 @@
     if (meetingSound.paused) meetingSound.play().catch(() => {}); else meetingSound.pause();
   });
   $('soundAt').addEventListener('input', () => { if (meetingSound) meetingSound.currentTime = Number($('soundAt').value); });
+  $('btnSoundDrive').addEventListener('click', () => { if (state.meeting) act('soundToDrive', { id: state.meeting.id }); });
+  $('btnSoundThere').addEventListener('click', () => { if (state.meeting) act('meetingSound', { id: state.meeting.id }); });
   $('btnSoundFolder').addEventListener('click', () => { if (state.meeting) act('meetingSound', { id: state.meeting.id }); });
   $('btnMeetingCopy').addEventListener('click', () => {
     if (!state.meeting) return;
