@@ -1,0 +1,19 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'app.lekhani'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'app.lekhani.test'
+        minSdk 29
+        targetSdk 35
+        versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int)
+        versionName "0.1.${System.getenv('GITHUB_RUN_NUMBER') ?: '0'}"
+    }
+    // A key for test copies only, so that a new one installs over the old one. The store version gets its own, kept secret.
+    signingConfigs { test { storeFile file('test.p12'); storeType 'PKCS12'; storePassword 'lekhani-test'; keyAlias 'test'; keyPassword 'lekhani-test' } }
+    buildTypes { release { signingConfig signingConfigs.test; minifyEnabled false } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    packaging { jniLibs { useLegacyPackaging true; keepDebugSymbols += '**/*.so' } }  // real files: the engine picks the library for this processor
+    lint { abortOnError false; checkReleaseBuilds false }
+}
