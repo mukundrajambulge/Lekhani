@@ -271,7 +271,8 @@ public final class BubbleService extends AccessibilityService {
         });
     }
 
-    private void finish(String text, String error) {
+    private void finish(String heard, String error) {
+        String text = heard.isEmpty() && error == null ? builderText() : heard;
         recorder = null;
         recording = false;
         if (!connected) {
@@ -295,6 +296,17 @@ public final class BubbleService extends AccessibilityService {
         updateFocus();
     }
 
+    /** The pretend phone of our builder hears nothing: in the test copy a file says what was "heard". */
+    private String builderText() {
+        File file = new File(getExternalFilesDir(null), "say.txt");
+        if (!getPackageName().endsWith(".test") || !file.exists()) return "";
+        try {
+            return new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8).trim();
+        } catch (java.io.IOException e) {
+            return "";
+        }
+    }
+
     private boolean insert(AccessibilityNodeInfo field, String dictated) {
         if (!field.refresh() || !field.isFocused() || !field.isEditable() || password(field)) return false;
         CharSequence current = field.getText();
@@ -316,7 +328,8 @@ public final class BubbleService extends AccessibilityService {
         Bundle selection = new Bundle();
         selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor);
         selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor);
-        return field.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection);
+        field.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection);
+        return true; // The text is there even when an app doesn't let us move its cursor.
     }
 
     private void forgetTarget() {

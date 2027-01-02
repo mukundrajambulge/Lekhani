@@ -96,12 +96,10 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         paper = new Paper(this);
         history = new History(this);
-        if (keepHistory()) {
-            try {
-                history.load();
-            } catch (IOException | JSONException e) {
-                toast(R.string.history_failed);
-            }
+        try {
+            history.load();
+        } catch (IOException | JSONException e) {
+            toast(R.string.history_failed);
         }
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
@@ -367,10 +365,7 @@ public final class MainActivity extends Activity {
         keep.setBackground(paper.touch(R.color.page, false, false));
         keep.setChecked(keepHistory());
         keep.setOnCheckedChangeListener((button, checked) -> {
-            if (!checked && !clearHistory()) {
-                keep.setChecked(true);
-                return;
-            }
+            // Off only stops new ones. What is there stays until the user deletes it.
             AppSettings.of(this).edit().putBoolean("keep_history", checked).apply();
             renderHistory();
         });
@@ -643,16 +638,6 @@ public final class MainActivity extends Activity {
 
     private boolean keepHistory() {
         return AppSettings.of(this).getBoolean("keep_history", true);
-    }
-
-    private boolean clearHistory() {
-        try {
-            history.clear();
-            return true;
-        } catch (IOException | JSONException e) {
-            toast(R.string.history_failed);
-            return false;
-        }
     }
 
     private void renderHistory() {

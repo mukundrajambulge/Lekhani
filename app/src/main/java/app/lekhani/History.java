@@ -56,10 +56,6 @@ final class History {
         save(updated);
     }
 
-    void clear() throws IOException, JSONException {
-        save(new ArrayList<>());
-    }
-
     private void save(List<Entry> updated) throws IOException, JSONException {
         JSONArray array = new JSONArray();
         for (Entry entry : updated) {
