@@ -22,6 +22,7 @@ from PySide6.QtWidgets import QApplication, QKeySequenceEdit, QMenu, QSystemTray
 
 from . import calls, meeting, webview, win
 from .again import KEEP_MOST, Kept
+from .brain import Lekhni
 from .commands import Hands, name_programs, quiet_since, understand
 from .context import Context
 from .myvoice import MyVoice
@@ -349,6 +350,7 @@ class Controller(QObject):
         self.commanding, self.hand = False, ThreadPoolExecutor(1, "commands")
         self.told.connect(self.show)
         self.hands = Hands(self.told.emit, log, diary)
+        self.lekhni = Lekhni()  # our own model, for wishes the fixed rules don't know
         self.missing_mic = None
         self.inputs, self.test_mic = Microphones(sd, log), None
         self.opener = ThreadPoolExecutor(1, "microphone")
@@ -876,6 +878,15 @@ class Controller(QObject):
                     self.finished.emit(None, "", "entered")
                     return self.action.emit("command")
             actions = understand(heard, self.hands.refresh()) if heard else []
+            if heard and (not actions or actions[0].kind == "unknown"):
+                try:
+                    meant = self.lekhni.understand(heard, self.hands.apps)
+                except Exception as e:  # the rules still work without it
+                    log(e)
+                    meant = []
+                if meant:
+                    diary("voice command understood by Lekhni")
+                actions = meant or actions
             if not actions and s.get("woken"):  # its name was written in some other way
                 words = heard.split()
                 actions = next((a for n in range(1, 5) if (a := understand(" ".join(words[n:]), self.hands.apps)) and a[0].kind != "unknown"), [])
