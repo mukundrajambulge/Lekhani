@@ -33,6 +33,13 @@ jobs:
           set -o pipefail; exec > >(tee -a build.log) 2>&1
           gradle --no-daemon -q :app:assembleRelease
           cp app/build/outputs/apk/release/app-release.apk Lekhani-test.apk; ls -l Lekhani-test.apk
+      - name: Small public model for the test
+        run: curl -sSfL -o test.gguf https://huggingface.co/handy-computer/canary-180m-flash-gguf/resolve/main/canary-180m-flash-Q4_K_M.gguf
+      - name: Fast emulator
+        run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Try it on a pretend phone
+        uses: reactivecircus/android-emulator-runner@v2
+        with: { api-level: 34, arch: x86_64, target: google_apis, profile: pixel_6, ram-size: 4096M, disk-size: 6G, script: "bash -o pipefail -c 'bash ci/emulator.sh 2>&1 | tee -a build.log'" }
       - name: Results
         if: always()
         env: { GH_TOKEN: "${{ github.token }}" }
