@@ -1,0 +1,12 @@
+<resources>
+    <color name="page">#F7F8F5</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="ink">#14231F</color>
+    <color name="quiet">#5B6B66</color>
+    <color name="line">#D9DFDA</color>
+    <color name="green">#0B5D57</color>
+    <color name="green_text">#0B5D57</color>
+    <color name="soft_green">#E1EEEA</color>
+    <color name="red">#C2354A</color>
+    <bool name="light_bars">true</bool>
+</resources>

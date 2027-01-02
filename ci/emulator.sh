@@ -7,7 +7,7 @@ adb logcat -c; adb shell am start -W -n $A; sleep 6; shot 1-first
 adb shell mkdir -p $D; adb push -q test.gguf $D/test.gguf; adb push -q engine/samples/jfk.wav $D/jfk.wav
 adb shell am force-stop $P; adb shell am start -W -n $A --es test_model $D/test.gguf --es test_wav $D/jfk.wav --es test_lang en
 for i in $(seq 1 40); do adb logcat -d -s LekhaniTest:* | grep -q "TEXT\|FAILED" && break; sleep 3; done; sleep 2; shot 2-written
-adb shell cp $D/test.gguf $D/flex.gguf; adb shell am force-stop $P; adb shell am start -W -n $A; sleep 4; shot 3-main
+adb shell "cp $D/test.gguf $D/flex.gguf; truncate -s 847385024 $D/flex.gguf; ls -l $D"; adb shell am force-stop $P; adb shell am start -W -n $A; sleep 4; shot 3-main
 adb shell input swipe 500 1500 500 500; sleep 1; shot 4-lower
 adb shell cmd uimode night yes; sleep 3; shot 5-dark; adb shell cmd uimode night no
 adb shell settings put secure enabled_accessibility_services $P/app.lekhani.BubbleService; adb shell settings put secure accessibility_enabled 1; sleep 3
